@@ -3,7 +3,7 @@ info:
   title: BP <> Client API Documentation
   description: |
     Partner integration API for fleet management — drivers, batteries, and
-    swap transactions. All endpoints require a bearer token obtained via
+    swap transactions. Most endpoints require a bearer token obtained via
     `POST /v1/auth/login`.
   version: 1.0.0
 
@@ -18,7 +18,7 @@ tags:
   - name: Auth
   - name: Drivers
   - name: Batteries
-  - name: Swaps
+  - name: Swap Process
   - name: Stations
 
 paths:
@@ -665,7 +665,7 @@ paths:
 
   /v1/swaps:
     get:
-      tags: [Swaps]
+      tags: [Swap Process]
       summary: List swap transactions
       parameters:
         - in: query
@@ -702,6 +702,141 @@ paths:
                     items: { $ref: "#/components/schemas/SwapTransaction" }
                   pagination:
                     $ref: "#/components/schemas/Pagination"
+
+  /v1/swap-session:
+    post:
+      tags: [Swap Process]
+      summary: Create a swap session
+      description: |
+        Creates a swap session for an existing driver. The session expires
+        after 20 minutes. Use the returned sessionId to verify the session.
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        description: |
+          - `driverId` **(required):** ID of an existing driver.
+          - `callbackUrl` **(optional):** URL to include in the swap session.
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [driverId]
+              additionalProperties: false
+              properties:
+                driverId:
+                  type: string
+                  minLength: 1
+                  description: ID of an existing driver.
+                callbackUrl:
+                  type: string
+                  minLength: 1
+                  description: Optional callback URL included in the session.
+            example:
+              driverId: TEST-1111
+              callbackUrl: https://client.example.com/swap-complete
+      responses:
+        "200":
+          description: Swap session created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      redirectUrl: { type: string }
+                      sessionId: { type: string }
+                      expiresAt: { type: string, format: date-time }
+                      callbackUrl: { type: string, nullable: true }
+        "400":
+          description: Missing driver ID or more than one matching driver.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: Missing or invalid API key.
+        "404":
+          description: Driver not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "500":
+          $ref: "#/components/responses/Error"
+
+  /v1/verify-swap-session:
+    post:
+      tags: [Swap Process]
+      summary: Verify a swap session
+      description: |
+        Verifies a sessionId created by POST /v1/swap-session and returns
+        the associated driver's IDs. Verification succeeds only when the driver is Onboarded/Active.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              additionalProperties: false
+              properties:
+                sessionId:
+                  type: string
+                  minLength: 1
+            example:
+              sessionId: "PASTE_SESSION_ID_FROM_CREATE_RESPONSE"
+      responses:
+        "200":
+          description: Valid swap session.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      driverId: { type: string }
+                      driverUid: { type: string }
+        "400":
+          description: Missing or invalid request body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "401":
+          description: |
+            Session expired, invalid, or its driver was not found.
+            Possible codes are SWAP_LINK_EXPIRED, SWAP_LINK_INVALID,
+            and DRIVER_NOT_FOUND.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: Driver is not eligible for battery swapping.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  code:
+                    type: string
+                    enum: [DRIVER_SWAP_BLOCKED]
+                  driverCurrentStatus:
+                    type: string
+                    description: Driver's current status, when present.
+              example:
+                message: Driver is not eligible for battery swapping.
+                code: DRIVER_SWAP_BLOCKED
+                driverCurrentStatus: Blocked
+        "500":
+          $ref: "#/components/responses/Error"
 
   /v1/stations/availability:
     get:
@@ -814,6 +949,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
 
   parameters:
     DriverId:
