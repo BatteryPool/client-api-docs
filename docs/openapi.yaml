@@ -3,7 +3,7 @@ info:
   title: BP <> Client API Documentation
   description: |
     Partner integration API for fleet management — drivers, batteries, and
-    swap transactions. All endpoints require a bearer token obtained via
+    swap transactions. Most endpoints require a bearer token obtained via
     `POST /v1/auth/login`.
   version: 1.0.0
 
@@ -18,7 +18,8 @@ tags:
   - name: Auth
   - name: Drivers
   - name: Batteries
-  - name: Swaps
+  - name: Swap Process
+  - name: Stations
 
 paths:
   /v1/auth/login:
@@ -664,7 +665,7 @@ paths:
 
   /v1/swaps:
     get:
-      tags: [Swaps]
+      tags: [Swap Process]
       summary: List swap transactions
       parameters:
         - in: query
@@ -702,12 +703,238 @@ paths:
                   pagination:
                     $ref: "#/components/schemas/Pagination"
 
+  /v1/swap-session:
+    post:
+      tags: [Swap Process]
+      summary: Create a swap session
+      description: |
+        Creates a swap session for an existing driver. The session expires
+        after 20 minutes. Use the returned sessionId to verify the session.
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        description: |
+          - `driverId` **(required):** ID of an existing driver.
+          - `callbackUrl` **(optional):** URL to include in the swap session.
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [driverId]
+              additionalProperties: false
+              properties:
+                driverId:
+                  type: string
+                  minLength: 1
+                  description: ID of an existing driver.
+                callbackUrl:
+                  type: string
+                  minLength: 1
+                  description: Optional callback URL included in the session.
+            example:
+              driverId: TEST-1111
+              callbackUrl: https://client.example.com/swap-complete
+      responses:
+        "200":
+          description: Swap session created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      redirectUrl: { type: string }
+                      sessionId: { type: string }
+                      expiresAt: { type: string, format: date-time }
+                      callbackUrl: { type: string, nullable: true }
+        "400":
+          description: Missing driver ID or more than one matching driver.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: Missing or invalid API key.
+        "404":
+          description: Driver not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "500":
+          $ref: "#/components/responses/Error"
+
+  /v1/verify-swap-session:
+    post:
+      tags: [Swap Process]
+      summary: Verify a swap session
+      description: |
+        Verifies a sessionId created by POST /v1/swap-session and returns
+        the associated driver's IDs.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              additionalProperties: false
+              properties:
+                sessionId:
+                  type: string
+                  minLength: 1
+            example:
+              sessionId: "PASTE_SESSION_ID_FROM_CREATE_RESPONSE"
+      responses:
+        "200":
+          description: Valid swap session.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      driverId: { type: string }
+                      driverUid: { type: string }
+        "400":
+          description: Missing or invalid request body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "401":
+          description: |
+            Session expired, invalid, or its driver was not found.
+            Possible codes are SWAP_LINK_EXPIRED, SWAP_LINK_INVALID,
+            and DRIVER_NOT_FOUND.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "500":
+          $ref: "#/components/responses/Error"
+
+  /v1/stations/availability:
+    get:
+      tags: [Stations]
+      summary: Get nearby station availability
+      description: |
+        Returns swap stations available to the specified driver within
+        a 40 km radius of the supplied latitude and longitude,
+        including battery availability for each station.
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          description: Driver's latitude in decimal degrees.
+          schema: { type: number }
+          example: 18.517562
+        - in: query
+          name: lng
+          required: true
+          description: Driver's longitude in decimal degrees.
+          schema: { type: number }
+          example: 73.933784
+        - in: query
+          name: driverId
+          required: true
+          description: Driver's unique ID.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Nearby stations and their battery availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StationAvailability"
+                  totalCount:
+                    type: integer
+                    description: Total number of stations returned.
+              example:
+                data:
+                  - deviceId: "866557054026648"
+                    stationName: FOCO-PUN-06A
+                    address: Magarpatta Pune
+                    location:
+                      gps_lat: 18.520772793432386
+                      gps_long: 73.93715708960612
+                    lastSeen:
+                      _seconds: 1795003930
+                      _nanoseconds: 71000000
+                    soc: [100, 98, 99, 0, 0, 0, 0, 0]
+                    canId:
+                      - ML3AJABODA00059
+                      - ML3AJ3FPBB00324
+                      - ML3AJ4FPBA00478
+                      - ""
+                      - ""
+                      - ""
+                      - ""
+                      - ""
+                    chargedBatteryCount: 3
+                    distanceKm: 0.5039363464307189
+                    status: online
+                totalCount: 1
+        "400":
+          description: |
+            Missing or invalid lat, lng or driverId, or an unknown
+            parameter was sent (plain text); or the driver has
+            no organisation field (JSON).
+          content:
+            text/plain:
+              schema: { type: string }
+              example: Event object failed validation
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+              example:
+                message: Driver document has no organisation field
+        "401":
+          description: Missing, invalid or expired token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+              example:
+                message: Unauthorized
+        "404":
+          description: No driver exists for the supplied driverId.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+              example:
+                message: Driver not found
+        "500":
+          description: Unexpected server failure. Retry later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+              example:
+                message: Internal server error
+
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
 
   parameters:
     DriverId:
@@ -879,3 +1106,40 @@ components:
           properties:
             status: { type: string, enum: [live, stale, offline, unknown] }
             ageMinutes: { type: integer, nullable: true }
+
+    StationAvailability:
+      type: object
+      properties:
+        deviceId: { type: string }
+        stationName: { type: string }
+        address: { type: string }
+        location:
+          type: object
+          properties:
+            gps_lat:
+              type: number
+              nullable: true
+            gps_long:
+              type: number
+              nullable: true
+        lastSeen:
+          allOf:
+            - $ref: "#/components/schemas/FirestoreTimestamp"
+        soc:
+          type: array
+          minItems: 8
+          maxItems: 8
+          items: { type: number }
+        canId:
+          type: array
+          minItems: 8
+          maxItems: 8
+          items: { type: string }
+        chargedBatteryCount:
+          type: integer
+        distanceKm:
+          type: number
+          nullable: true
+        status:
+          type: string
+          enum: [online, offline]
