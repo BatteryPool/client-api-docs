@@ -773,7 +773,7 @@ paths:
       summary: Verify a swap session
       description: |
         Verifies a sessionId created by POST /v1/swap-session and returns
-        the associated driver's IDs.
+        the associated driver's IDs. Verification succeeds only when the driver is Onboarded/Active.
       security: []
       requestBody:
         required: true
@@ -817,6 +817,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: Driver is not eligible for battery swapping.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  code:
+                    type: string
+                    enum: [DRIVER_SWAP_BLOCKED]
+                  driverCurrentStatus:
+                    type: string
+                    description: Driver's current status, when present.
+              example:
+                message: Driver is not eligible for battery swapping.
+                code: DRIVER_SWAP_BLOCKED
+                driverCurrentStatus: Blocked
         "500":
           $ref: "#/components/responses/Error"
 
